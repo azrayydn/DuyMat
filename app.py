@@ -492,12 +492,44 @@ def sutun_grafik_ses_uret(degerler, sutun_sn=0.60, bosluk_sn=0.22, sr=44100):
     return buf
 
 
+def geri_bildirim_ses_uret(dogru_mu=True, sr=44100):
+    if dogru_mu:
+        notalar = [(523.25, 0.11), (659.25, 0.11), (783.99, 0.24)]  # C5 - E5 - G5
+    else:
+        notalar = [(293.66, 0.16), (220.00, 0.26)]  # D4 - A3
+
+    parcalar = []
+    bosluk = np.zeros(int(sr * 0.03))
+    for freq, sure in notalar:
+        n = int(sure * sr)
+        t = np.arange(n) / sr
+        ton = 0.45 * np.sin(2 * np.pi * freq * t) + 0.10 * np.sin(4 * np.pi * freq * t)
+        fade = int(sr * 0.015)
+        if n > fade * 2:
+            ton[:fade] *= np.linspace(0, 1, fade)
+            ton[-fade:] *= np.linspace(1, 0, fade)
+        parcalar.extend([ton, bosluk])
+
+    tam_ses = np.concatenate(parcalar)
+    ses_int16 = (np.clip(tam_ses, -1.0, 1.0) * 32767).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(ses_int16.tobytes())
+    buf.seek(0)
+    return buf
+
+
 if "quiz_sekil" not in st.session_state:
     st.session_state.quiz_sekil = random.choice(["Kare", "Dikdörtgen", "Üçgen", "Çember"])
 if "quiz_dogru" not in st.session_state:
     st.session_state.quiz_dogru = 0
 if "quiz_toplam" not in st.session_state:
     st.session_state.quiz_toplam = 0
+if "quiz_geri_bildirim" not in st.session_state:
+    st.session_state.quiz_geri_bildirim = None
 
 # ==========================================
 # 3. SOL PANEL (ÖĞRETMEN & SES AYARLARI)
@@ -888,7 +920,6 @@ with tab3:
     )
     st.audio(qses, format="audio/wav")
 
-    # Tarayıcı İçi Yerel Sesli Cevap (Web Speech API - Sunucuya Ses Göndermez)
     st.markdown("##### 🎤 Sesli Cevap (Tarayıcı İçi / Yerel İşleme)")
     components.html(
         """
@@ -914,8 +945,18 @@ with tab3:
                 recognition.maxAlternatives = 1;
                 status.innerHTML = "🔴 Dinleniyor... (Ses cihazınızda anlık işleniyor, kaydedilmiyor)";
                 recognition.onresult = function(event) {
-                    const text = event.results[0][0].transcript;
-                    status.innerHTML = "✅ Algılanan cevap: <b>" + text + "</b> — Aşağıdan onaylayabilirsiniz.";
+                    const text = event.results[0][0].transcript.toLowerCase();
+                    let eslesen = null;
+                    if (text.includes("dikdörtgen")) eslesen = "Dikdörtgen";
+                    else if (text.includes("kare")) eslesen = "Kare";
+                    else if (text.includes("üçgen")) eslesen = "Üçgen";
+                    else if (text.includes("çember") || text.includes("daire")) eslesen = "Çember";
+
+                    if (eslesen) {
+                        status.innerHTML = "✅ Algılanan şekil: <b>" + eslesen + "</b> — Aşağıdaki <b>" + eslesen + "</b> butonuna basarak onaylayın.";
+                    } else {
+                        status.innerHTML = "⚠️ Algılanan: <b>" + text + "</b> — Şekil eşleşmedi, butondan seçebilirsiniz.";
+                    }
                 };
                 recognition.onerror = function() {
                     status.innerHTML = "⚠️ Mikrofon algılanamadı. Lütfen izinleri kontrol edin veya butonları kullanın.";
@@ -932,13 +973,60 @@ with tab3:
     for col, opt in zip([bc1, bc2, bc3, bc4], secenekler):
         if col.button(opt, use_container_width=True):
             st.session_state.quiz_toplam += 1
-            if opt == st.session_state.quiz_sekil:
+            dogru_mu = opt == st.session_state.quiz_sekil
+            if dogru_mu:
                 st.session_state.quiz_dogru += 1
-                st.balloons()
-                st.success(f"✅ Doğru! Bu ses **{st.session_state.quiz_sekil}** şekline aitti.")
+                mesaj = f"✅ Doğru! Bu ses **{st.session_state.quiz_sekil}** şekline aitti."
             else:
-                st.error(f"❌ Yanlış! Doğru cevap **{st.session_state.quiz_sekil}** idi.")
+                mesaj = f"❌ Yanlış! Doğru cevap **{st.session_state.quiz_sekil}** idi."
+
+            st.session_state.quiz_geri_bildirim = {
+                "dogru_mu": dogru_mu,
+                "mesaj": mesaj,
+                "ses": geri_bildirim_ses_uret(dogru_mu).getvalue(),
+            }
             st.session_state.quiz_sekil = random.choice(secenekler)
+            st.rerun()
+
+    if st.session_state.quiz_geri_bildirim is not None:
+        gb = st.session_state.quiz_geri_bildirim
+        if gb["dogru_mu"]:
+            st.success(gb["mesaj"])
+            notalar_js = "[[523.25, 0.0, 0.12], [659.25, 0.13, 0.12], [783.99, 0.26, 0.26]]"
+        else:
+            st.error(gb["mesaj"])
+            notalar_js = "[[293.66, 0.0, 0.18], [220.00, 0.20, 0.28]]"
+
+        st.audio(io.BytesIO(gb["ses"]), format="audio/wav")
+        components.html(
+            f"""
+            <script>
+            (function() {{
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                const notes = {notalar_js};
+                const now = ctx.currentTime;
+                notes.forEach(([freq, delay, dur]) => {{
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = "triangle";
+                    osc.frequency.setValueAtTime(freq, now + delay);
+                    gain.gain.setValueAtTime(0.001, now + delay);
+                    gain.gain.exponentialRampToValueAtTime(0.25, now + delay + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + delay);
+                    osc.stop(now + delay + dur + 0.02);
+                }});
+            }})();
+            </script>
+            """,
+            height=0,
+        )
+
     if st.button("🔀 Yeni Alıştırma Üret"):
         st.session_state.quiz_sekil = random.choice(secenekler)
+        st.session_state.quiz_geri_bildirim = None
         st.rerun()
