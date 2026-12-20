@@ -128,6 +128,34 @@ CISIM_3B_BILGI = {
     "Küre": (1, 0, 0, True, "1 eğri yüzey, köşe ve ayrıt yok. Her yöne pürüzsüz yuvarlanır."),
 }
 
+RENK_SOZLUGU = {
+    "mavi": "#0284C7",
+    "yeşil": "#10B981",
+    "yesil": "#10B981",
+    "kırmızı": "#EF4444",
+    "kirmizi": "#EF4444",
+    "sarı": "#FACC15",
+    "sari": "#FACC15",
+    "mor": "#8B5CF6",
+    "turuncu": "#F97316",
+    "pembe": "#EC4899",
+    "siyah": "#1E293B",
+    "gri": "#64748B",
+    "lacivert": "#1D4ED8",
+    "turkuaz": "#06B6D4",
+    "kahverengi": "#92400E",
+}
+YEDEK_PALET = ["#0284C7", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899", "#06B6D4"]
+
+
+def kategori_renkleri_uret(kategoriler):
+    renkler = []
+    for idx, ad in enumerate(kategoriler):
+        anahtar = str(ad).strip().lower()
+        eslesen = next((hex_kodu for isim, hex_kodu in RENK_SOZLUGU.items() if isim in anahtar), None)
+        renkler.append(eslesen or YEDEK_PALET[idx % len(YEDEK_PALET)])
+    return renkler
+
 
 def geometrik_sekil_uret(sekil_adi, nokta_sayisi=360):
     kose_idx = []
@@ -902,12 +930,19 @@ with tab1:
                 )
                 st.plotly_chart(fig_hz, use_container_width=True)
         else:
+            bar_renkleri = kategori_renkleri_uret(kategoriler)
             fig_bar = go.Figure(
-                go.Bar(x=kategoriler, y=degerler, marker_color="#0EA5E9", text=degerler, textposition="outside")
+                go.Bar(
+                    x=kategoriler,
+                    y=degerler,
+                    marker=dict(color=bar_renkleri, line=dict(color="#0F172A", width=1)),
+                    text=degerler,
+                    textposition="outside",
+                )
             )
             fig_bar.update_layout(
                 title=secim,
-                yaxis=dict(range=[0, 12], gridcolor="#E2E8F0"),
+                yaxis=dict(range=[0, max(degerler) * 1.2 + 1], gridcolor="#E2E8F0"),
                 height=390,
                 margin=dict(l=20, r=20, t=50, b=20),
                 plot_bgcolor="#F8FAFC",
@@ -952,8 +987,15 @@ with tab2:
         )
     with oc2:
         max_val = max(ozel_deg) if max(ozel_deg) > 0 else 10
+        sutun_renkleri = kategori_renkleri_uret(ozel_kat)
         fig_ozel = go.Figure(
-            go.Bar(x=ozel_kat, y=ozel_deg, marker_color="#10B981", text=ozel_deg, textposition="outside")
+            go.Bar(
+                x=ozel_kat,
+                y=ozel_deg,
+                marker=dict(color=sutun_renkleri, line=dict(color="#0F172A", width=1)),
+                text=ozel_deg,
+                textposition="outside",
+            )
         )
         fig_ozel.update_layout(
             title=grafik_baslik,
