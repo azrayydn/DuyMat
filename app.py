@@ -91,9 +91,11 @@ st.markdown(
 # ==========================================
 # 2. SONİFİKASYON MOTORU
 # ==========================================
+SECENEKLER = ["Kare", "Dikdörtgen", "Üçgen", "Çember"]
+
 SEKIL_BILGI = {
     "Kare": (4, 4, "4 eşit kenar → 4 eşit aralıklı tık"),
-    "Dikdörtgen": (4, 4, "2 uzun + 2 kısa kenar → ritim farkı"),
+    "Dikdörtgen": (4, 4, "2 uzun + 2 kısa kenar → daha uzun süre ve ritim farkı"),
     "Üçgen": (3, 3, "3 kenar → 3 belirgin köşe tıkı"),
     "Eşkenar Üçgen": (3, 3, "3 eşit kenar ve eşit eğim"),
     "İkizkenar Üçgen": (3, 3, "2 dik uzun kenar + 1 kısa taban"),
@@ -102,6 +104,19 @@ SEKIL_BILGI = {
     "Altıgen": (6, 6, "6 kenar → dairesel akışa yaklaşım"),
     "Sekizgen": (8, 8, "8 kenar → yumuşak çokgen tınısı"),
     "Çember": (0, 0, "Köşe tıkı yok → kesintisiz eğri"),
+}
+
+SEKIL_SURE_CARPANI = {
+    "Kare": 1.0,
+    "Dikdörtgen": 1.35,
+    "Üçgen": 0.9,
+    "Eşkenar Üçgen": 0.95,
+    "İkizkenar Üçgen": 1.0,
+    "Çeşitkenar Üçgen": 1.05,
+    "Beşgen": 1.05,
+    "Altıgen": 1.1,
+    "Sekizgen": 1.15,
+    "Çember": 1.05,
 }
 
 CISIM_3B_BILGI = {
@@ -403,6 +418,10 @@ def simetri_ses_uret(simetrik_mi=True, sure_sn=2.8, sr=44100):
     return buf, y_sol, y_sag, aciklama
 
 
+def sekil_efektif_sure(sekil_adi, sure_sn):
+    return sure_sn * SEKIL_SURE_CARPANI.get(sekil_adi, 1.0)
+
+
 def gelismis_ses_uret(
     x_degerleri,
     y_degerleri,
@@ -413,8 +432,10 @@ def gelismis_ses_uret(
     max_hz=780.0,
     kose_tiki=True,
     stereo=False,
+    sekil_adi=None,
 ):
-    toplam_ornek = int(sure_sn * sr)
+    efektif_sure = sekil_efektif_sure(sekil_adi, sure_sn) if sekil_adi else sure_sn
+    toplam_ornek = max(1, int(efektif_sure * sr))
     t_idx = np.linspace(0, len(y_degerleri) - 1, toplam_ornek)
     y_interp = np.interp(t_idx, np.arange(len(y_degerleri)), y_degerleri)
     x_interp = np.interp(t_idx, np.arange(len(x_degerleri)), x_degerleri)
@@ -423,22 +444,32 @@ def gelismis_ses_uret(
     y_norm = np.full_like(y_interp, 0.5) if np.isclose(y_max, y_min) else (y_interp - y_min) / (y_max - y_min)
 
     frekans = min_hz + y_norm * (max_hz - min_hz)
+    if sekil_adi == "Dikdörtgen":
+        dx = np.abs(np.gradient(x_interp))
+        dy = np.abs(np.gradient(y_interp))
+        yatay_maske = dx >= dy
+        frekans = np.where(yatay_maske, frekans * 0.88, frekans * 1.18)
+
     faz = 2 * np.pi * np.cumsum(frekans) / sr
     ses = 0.55 * np.sin(faz) + 0.12 * np.sin(2 * faz)
 
     if kose_tiki and kose_idx:
         tik_len = int(sr * 0.032)
         t_tik = np.arange(tik_len) / sr
-        tik_dalgasi = 0.55 * np.sin(2 * np.pi * 1150.0 * t_tik) * np.exp(-t_tik * 140)
         for idx in kose_idx:
             pos = int((idx / max(1, len(y_degerleri))) * toplam_ornek)
             if 0 <= pos < toplam_ornek - tik_len:
+                tik_hz = 1150.0
+                if sekil_adi == "Dikdörtgen":
+                    tik_hz = 1350.0 if (pos // max(1, toplam_ornek // 4)) % 2 == 0 else 950.0
+                tik_dalgasi = 0.55 * np.sin(2 * np.pi * tik_hz * t_tik) * np.exp(-t_tik * 140)
                 ses[pos : pos + tik_len] += tik_dalgasi
 
-    fade = int(sr * 0.03)
+    fade = min(int(sr * 0.03), toplam_ornek // 4)
     env = np.ones(toplam_ornek)
-    env[:fade] = np.linspace(0, 1, fade)
-    env[-fade:] = np.linspace(1, 0, fade)
+    if fade > 0:
+        env[:fade] = np.linspace(0, 1, fade)
+        env[-fade:] = np.linspace(1, 0, fade)
     ses = np.clip(ses * env, -1.0, 1.0)
 
     buf = io.BytesIO()
@@ -522,21 +553,52 @@ def geri_bildirim_ses_uret(dogru_mu=True, sr=44100):
     return buf
 
 
+# ==========================================
+# SESSION STATE & OTOMATİK SESLİ CEVAP
+# ==========================================
 if "quiz_sekil" not in st.session_state:
-    st.session_state.quiz_sekil = random.choice(["Kare", "Dikdörtgen", "Üçgen", "Çember"])
+    st.session_state.quiz_sekil = random.choice(SECENEKLER)
 if "quiz_dogru" not in st.session_state:
     st.session_state.quiz_dogru = 0
 if "quiz_toplam" not in st.session_state:
     st.session_state.quiz_toplam = 0
 if "quiz_geri_bildirim" not in st.session_state:
     st.session_state.quiz_geri_bildirim = None
+if "son_ses_id" not in st.session_state:
+    st.session_state.son_ses_id = ""
+
+
+def quiz_cevabi_isle(opt, kaynak="buton"):
+    st.session_state.quiz_toplam += 1
+    dogru_mu = opt == st.session_state.quiz_sekil
+    if dogru_mu:
+        st.session_state.quiz_dogru += 1
+        mesaj = f"✅ Doğru ({kaynak})! Bu ses **{st.session_state.quiz_sekil}** şekline aitti."
+    else:
+        mesaj = f"❌ Yanlış ({kaynak})! Doğru cevap **{st.session_state.quiz_sekil}** idi."
+
+    st.session_state.quiz_geri_bildirim = {
+        "dogru_mu": dogru_mu,
+        "mesaj": mesaj,
+        "ses": geri_bildirim_ses_uret(dogru_mu).getvalue(),
+    }
+    st.session_state.quiz_sekil = random.choice(SECENEKLER)
+    st.rerun()
+
+
+_q_cevap = st.query_params.get("ses_cevap")
+_q_id = st.query_params.get("ses_id", "")
+if _q_cevap in SECENEKLER and _q_id and _q_id != st.session_state.son_ses_id:
+    st.session_state.son_ses_id = _q_id
+    st.query_params.clear()
+    quiz_cevabi_isle(_q_cevap, kaynak="sesli")
 
 # ==========================================
-# 3. SOL PANEL (ÖĞRETMEN & SES AYARLARI)
+# 3. SOL PANEL (DUYMAT & SES AYARLARI)
 # ==========================================
 with st.sidebar:
-    st.markdown("### 🇹🇷 MEB EBA Modülü")
-    st.success("EBA LTI / SSO: Aktif")
+    st.markdown("### 🔊 DuyMat Modülü")
+    st.success("DuyMat Sonifikasyon: Aktif")
     st.divider()
     st.markdown("### 🎛️ Erişilebilirlik & Ses Ayarı")
     ses_modu = st.radio("Ses Çıkışı:", ["Hoparlör (Mono)", "Kulaklık (Stereo Pan)"], index=0)
@@ -562,7 +624,7 @@ with st.sidebar:
 st.markdown(
     """
     <div class="hero-box">
-        <div class="hero-badge">● Kapsayıcı Eğitim & MEB EBA Uyumlu</div>
+        <div class="hero-badge">● Kapsayıcı Eğitim & DuyMat Platformu</div>
         <h1 class="hero-title">🔊 DuyMat: İlkokul Matematik Sonifikasyon Platformu</h1>
         <p class="hero-sub">Görme engelli ilkokul öğrencileri için 2B/3B geometri, simetri, açı ve veri okuma sonifikasyon sistemi.</p>
     </div>
@@ -610,7 +672,7 @@ with tab1:
             gizle = st.toggle("🙈 Odak Modu (Sadece Dinle)", value=False)
             x, y, koseler = geometrik_sekil_uret(secim)
             ses, frekans_egrisi = gelismis_ses_uret(
-                x, y, koseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif
+                x, y, koseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif, sekil_adi=secim
             )
             aciklama = SEKIL_BILGI[secim][2]
 
@@ -623,7 +685,7 @@ with tab1:
                 secim = st.selectbox("Şekil:", ["Kare", "Dikdörtgen", "Üçgen", "Çember"])
                 x, y, koseler = geometrik_sekil_uret(secim)
                 ses, frekans_egrisi = gelismis_ses_uret(
-                    x, y, koseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif
+                    x, y, koseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif, sekil_adi=secim
                 )
                 aciklama = SEKIL_BILGI[secim][2]
             elif mod == "3B Cisimler":
@@ -650,7 +712,7 @@ with tab1:
                 secim = st.selectbox("2B Çokgenler:", ["Beşgen", "Altıgen", "Sekizgen", "Kare"])
                 x, y, koseler = geometrik_sekil_uret(secim)
                 ses, frekans_egrisi = gelismis_ses_uret(
-                    x, y, koseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif
+                    x, y, koseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif, sekil_adi=secim
                 )
                 aciklama = SEKIL_BILGI[secim][2]
             elif mod == "3B Ses Laboratuvarı":
@@ -684,7 +746,7 @@ with tab1:
                 secim = st.selectbox("Üçgen:", ["Eşkenar Üçgen", "İkizkenar Üçgen", "Çeşitkenar Üçgen"])
                 x, y, koseler = geometrik_sekil_uret(secim)
                 ses, frekans_egrisi = gelismis_ses_uret(
-                    x, y, koseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif
+                    x, y, koseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif, sekil_adi=secim
                 )
                 aciklama = SEKIL_BILGI[secim][2]
             elif mod == "Açılar (45°–180°)":
@@ -725,10 +787,11 @@ with tab1:
 
         if grafik_tipi == "sekil" and secim in SEKIL_BILGI:
             kenar, kose, _ = SEKIL_BILGI[secim]
+            gosterilen_sure = sekil_efektif_sure(secim, aktif_sure)
             m1, m2, m3 = st.columns(3)
             m1.metric("Kenar", "Eğri" if kenar == 0 else str(kenar))
             m2.metric("Köşe", "Yok" if kose == 0 else str(kose))
-            m3.metric("Süre", f"{aktif_sure:.0f} sn")
+            m3.metric("Süre", f"{gosterilen_sure:.1f} sn")
 
     with col2:
         if gizle:
@@ -771,7 +834,7 @@ with tab1:
                     go.Scatter(x=[2.0], y=[0], mode="markers", marker=dict(size=20, symbol="triangle-right", color="#10B981"), name="Sonsuz (Sağ)")
                 )
             fig_c.update_layout(
-                title=f"EBA Görsel Karşılık: {secim}",
+                title=f"Görsel Karşılık: {secim}",
                 xaxis=dict(range=[-2.5, 2.5], gridcolor="#E2E8F0", zeroline=False),
                 yaxis=dict(range=[-1, 1], gridcolor="#E2E8F0", zeroline=False),
                 height=340,
@@ -809,7 +872,7 @@ with tab1:
                 )
             )
             fig.update_layout(
-                title=f"EBA Görsel Karşılık: {secim}",
+                title=f"Görsel Karşılık: {secim}",
                 xaxis=dict(scaleanchor="y", scaleratio=1, gridcolor="#E2E8F0", zeroline=False),
                 yaxis=dict(gridcolor="#E2E8F0", zeroline=False),
                 height=310,
@@ -820,7 +883,7 @@ with tab1:
             st.plotly_chart(fig, use_container_width=True)
             if frekans_egrisi is not None:
                 ornekleme = np.linspace(0, len(frekans_egrisi) - 1, 220).astype(int)
-                t_plot = np.linspace(0, aktif_sure, len(ornekleme))
+                t_plot = np.linspace(0, sekil_efektif_sure(secim, aktif_sure), len(ornekleme))
                 fig_hz = go.Figure(
                     go.Scatter(
                         x=t_plot, y=frekans_egrisi[ornekleme], mode="lines",
@@ -857,7 +920,7 @@ with tab2:
     st.subheader("👩‍🏫 Öğretmen Stüdyosu: Özel Sesli Grafik Oluştur & Paylaş")
     st.write(
         "Kendi ders verilerinizi girerek saniyeler içinde görme engelli öğrencileriniz için "
-        "sesli sütun grafiği üretin ve **.wav** dosyası olarak indirip **EBA üzerinden** paylaşın."
+        "sesli sütun grafiği üretin ve **.wav** dosyası olarak indirip sınıfınızla paylaşın."
     )
     st.caption("🔒 KVKK Uyum Notu: Lütfen kategori adlarına öğrenci adı-soyadı veya kişisel veri girmeyin.")
     oc1, oc2 = st.columns([1.0, 1.25], gap="large")
@@ -911,16 +974,22 @@ with tab2:
 # --- SEKME 3: İŞİTSEL ALIŞTIRMA & SINAV ---
 with tab3:
     st.subheader("🎯 İşitsel Alıştırma: Şekli Sadece Sesten Tanıyın")
-    st.caption("🔒 KVKK Uyumlu Mod: Anonim Öğrenci ID: **EBA-OGR-2026-842** | Ses verisi sunucuda kaydedilmez, tarayıcıda anlık işlenir.")
+    st.caption("🔒 KVKK Uyumlu Mod: Anonim Öğrenci ID: **DUYMAT-OGR-2026-842** | Ses verisi sunucuda kaydedilmez, tarayıcıda anlık işlenir.")
     st.write("Aşağıdaki sesi dinleyin; cevabınızı ister **butonlara tıklayarak** ister **mikrofona söyleyerek** verin.")
 
     qx, qy, qkoseler = geometrik_sekil_uret(st.session_state.quiz_sekil)
     qses, _ = gelismis_ses_uret(
-        qx, qy, qkoseler, sure_sn=aktif_sure, kose_tiki=kose_tiki_aktif, stereo=stereo_aktif
+        qx,
+        qy,
+        qkoseler,
+        sure_sn=aktif_sure,
+        kose_tiki=kose_tiki_aktif,
+        stereo=stereo_aktif,
+        sekil_adi=st.session_state.quiz_sekil,
     )
     st.audio(qses, format="audio/wav")
 
-    st.markdown("##### 🎤 Sesli Cevap (Tarayıcı İçi / Yerel İşleme)")
+    st.markdown("##### 🎤 Sesli Cevap (Otomatik Değerlendirme)")
     components.html(
         """
         <div style="background:#F0F9FF; border:1px solid #BAE6FD; border-radius:12px; padding:12px 16px; font-family:sans-serif; display:flex; align-items:center; gap:14px;">
@@ -947,13 +1016,22 @@ with tab3:
                 recognition.onresult = function(event) {
                     const text = event.results[0][0].transcript.toLowerCase();
                     let eslesen = null;
-                    if (text.includes("dikdörtgen")) eslesen = "Dikdörtgen";
+                    if (text.includes("dikdörtgen") || text.includes("dikdortgen")) eslesen = "Dikdörtgen";
                     else if (text.includes("kare")) eslesen = "Kare";
-                    else if (text.includes("üçgen")) eslesen = "Üçgen";
-                    else if (text.includes("çember") || text.includes("daire")) eslesen = "Çember";
+                    else if (text.includes("üçgen") || text.includes("ucgen")) eslesen = "Üçgen";
+                    else if (text.includes("çember") || text.includes("cember") || text.includes("daire")) eslesen = "Çember";
 
                     if (eslesen) {
-                        status.innerHTML = "✅ Algılanan şekil: <b>" + eslesen + "</b> — Aşağıdaki <b>" + eslesen + "</b> butonuna basarak onaylayın.";
+                        const uid = Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+                        status.innerHTML = "✅ Algılanan şekil: <b>" + eslesen + "</b> — Değerlendiriliyor...";
+                        try {
+                            const url = new URL(window.parent.location.href);
+                            url.searchParams.set("ses_cevap", eslesen);
+                            url.searchParams.set("ses_id", uid);
+                            window.parent.location.assign(url.toString());
+                        } catch (e) {
+                            status.innerHTML = "⚠️ Otomatik yönlendirme engellendi; <b>" + eslesen + "</b> butonuna basın.";
+                        }
                     } else {
                         status.innerHTML = "⚠️ Algılanan: <b>" + text + "</b> — Şekil eşleşmedi, butondan seçebilirsiniz.";
                     }
@@ -969,24 +1047,9 @@ with tab3:
     )
 
     bc1, bc2, bc3, bc4 = st.columns(4)
-    secenekler = ["Kare", "Dikdörtgen", "Üçgen", "Çember"]
-    for col, opt in zip([bc1, bc2, bc3, bc4], secenekler):
-        if col.button(opt, use_container_width=True):
-            st.session_state.quiz_toplam += 1
-            dogru_mu = opt == st.session_state.quiz_sekil
-            if dogru_mu:
-                st.session_state.quiz_dogru += 1
-                mesaj = f"✅ Doğru! Bu ses **{st.session_state.quiz_sekil}** şekline aitti."
-            else:
-                mesaj = f"❌ Yanlış! Doğru cevap **{st.session_state.quiz_sekil}** idi."
-
-            st.session_state.quiz_geri_bildirim = {
-                "dogru_mu": dogru_mu,
-                "mesaj": mesaj,
-                "ses": geri_bildirim_ses_uret(dogru_mu).getvalue(),
-            }
-            st.session_state.quiz_sekil = random.choice(secenekler)
-            st.rerun()
+    for col, opt in zip([bc1, bc2, bc3, bc4], SECENEKLER):
+        if col.button(opt, use_container_width=True, key=f"btn_{opt}"):
+            quiz_cevabi_isle(opt, kaynak="buton")
 
     if st.session_state.quiz_geri_bildirim is not None:
         gb = st.session_state.quiz_geri_bildirim
@@ -997,7 +1060,7 @@ with tab3:
             st.error(gb["mesaj"])
             notalar_js = "[[293.66, 0.0, 0.18], [220.00, 0.20, 0.28]]"
 
-        st.audio(io.BytesIO(gb["ses"]), format="audio/wav")
+        st.audio(io.BytesIO(gb["ses"]), format="audio/wav", autoplay=True)
         components.html(
             f"""
             <script>
@@ -1027,6 +1090,6 @@ with tab3:
         )
 
     if st.button("🔀 Yeni Alıştırma Üret"):
-        st.session_state.quiz_sekil = random.choice(secenekler)
+        st.session_state.quiz_sekil = random.choice(SECENEKLER)
         st.session_state.quiz_geri_bildirim = None
         st.rerun()
