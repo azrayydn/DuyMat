@@ -68,3 +68,11 @@ Azra Nur Aydın — Takım Lideri
 Beyza Oğuz — Ekip Üyesi
 
 Elif Güçlü — Ekip Üyesi
+
+## 🧪 Bilimsel Doğrulama Simülasyonları (Video Üretim Kodları)
+Projemizin sonifikasyon ilkelerini doğrulamak ve görselleştirmek için kod tabanlı deney videoları üretilmiştir:
+
+* **`experiments/deney_yatay_sure.py`:** Yatay uzunluk ile ses süresi arasındaki 1:3 oranlı eşleşmeyi (`1.4 sn` kısa çizgi, `4.2 sn` uzun çizgi) simüle eder *(de Hevia ve ark., 2014 temelli)*.
+* **`experiments/deney_dikey_frekans.py`:** Dikey eksendeki hareketin frekans değişimiyle (`300 Hz – 1700 Hz`) algılanmasını simüle eder *(Walker & Mauney, 2010 temelli)*.
+
+*(Üretilen `.mp4` çıktı videoları `output/` klasörüne kaydedilir.)*
